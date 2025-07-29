@@ -173,6 +173,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
         use_speaker_boost: Optional[bool] = None
         speed: Optional[float] = None
         auto_mode: Optional[bool] = True
+        inactivity_timeout: Optional[int] = None
         enable_ssml_parsing: Optional[bool] = None
         enable_logging: Optional[bool] = None
 
@@ -224,6 +225,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             "use_speaker_boost": params.use_speaker_boost,
             "speed": params.speed,
             "auto_mode": str(params.auto_mode).lower(),
+            "inactivity_timeout": params.inactivity_timeout,
             "enable_ssml_parsing": params.enable_ssml_parsing,
             "enable_logging": params.enable_logging,
         }
@@ -324,6 +326,9 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             model = self.model_name
             output_format = self._output_format
             url = f"{self._url}/v1/text-to-speech/{voice_id}/multi-stream-input?model_id={model}&output_format={output_format}&auto_mode={self._settings['auto_mode']}"
+
+            if (self._settings["inactivity_timeout"]):
+                url += f"&inactivity_timeout={self._settings['inactivity_timeout']}"
 
             if self._settings["enable_ssml_parsing"]:
                 url += f"&enable_ssml_parsing={self._settings['enable_ssml_parsing']}"

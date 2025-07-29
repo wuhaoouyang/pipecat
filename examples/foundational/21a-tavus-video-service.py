@@ -17,11 +17,13 @@ from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
 from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.google.llm import GoogleLLMService
 from pipecat.services.tavus.video import TavusVideoService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.services.daily import DailyParams
+from pipecat.transports.services.livekit import LiveKitParams
 
 load_dotenv(override=True)
 
@@ -47,6 +49,15 @@ transport_params = {
         video_out_height=720,
         vad_analyzer=SileroVADAnalyzer(),
     ),
+    "livekit": lambda: LiveKitParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        video_out_enabled=True,
+        video_out_is_live=True,
+        video_out_width=1280,
+        video_out_height=720,
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
 }
 
 
@@ -55,9 +66,13 @@ async def run_example(transport: BaseTransport, _: argparse.Namespace, handle_si
     async with aiohttp.ClientSession() as session:
         stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
 
-        tts = CartesiaTTSService(
-            api_key=os.getenv("CARTESIA_API_KEY"),
-            voice_id="a167e0f3-df7e-4d52-a9c3-f949145efdab",
+        # tts = CartesiaTTSService(
+        #     api_key=os.getenv("CARTESIA_API_KEY"),
+        #     voice_id="a167e0f3-df7e-4d52-a9c3-f949145efdab",
+        # )
+        tts = ElevenLabsTTSService(
+            api_key=os.getenv("ELEVEN_API_KEY"),
+            voice_id="cgSgspJ2msm6clMCkdW9",
         )
 
         llm = GoogleLLMService(api_key=os.getenv("GOOGLE_API_KEY"))

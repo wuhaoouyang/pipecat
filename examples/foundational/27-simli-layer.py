@@ -16,12 +16,14 @@ from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.cartesia.tts import CartesiaTTSService
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.simli.video import SimliVideoService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.services.daily import DailyParams
+# from pipecat.transports.services.livekit import LiveKitParams
 
 load_dotenv(override=True)
 
@@ -47,6 +49,9 @@ transport_params = {
         video_out_height=512,
         vad_analyzer=SileroVADAnalyzer(),
     ),
+    # "livekit": lambda: LiveKitParams(
+    #     audio_out_enabled=True
+    # ),
 }
 
 
@@ -54,11 +59,14 @@ async def run_example(transport: BaseTransport, _: argparse.Namespace, handle_si
     logger.info(f"Starting bot")
 
     stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
-
-    tts = CartesiaTTSService(
-        api_key=os.getenv("CARTESIA_API_KEY"),
-        voice_id="a167e0f3-df7e-4d52-a9c3-f949145efdab",
+    tts = ElevenLabsTTSService(
+            api_key=os.getenv("ELEVEN_API_KEY"),
+            voice_id="cgSgspJ2msm6clMCkdW9",
+            sample_rate=24000,
+            params=ElevenLabsTTSService.InputParams(
+                language="en"
     )
+)
 
     simli_ai = SimliVideoService(
         SimliConfig(os.getenv("SIMLI_API_KEY"), os.getenv("SIMLI_FACE_ID"))
