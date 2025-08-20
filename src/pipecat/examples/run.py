@@ -124,11 +124,12 @@ async def configure_livekit():
 def run_example_livekit(
     run_example: Callable,
     args: argparse.Namespace,
+    params: LiveKitParams,
 ):
     logger.info("Running example with LiveKitTransport...")
 
     async def run():
-        (room_url, token) = await configure_livekit()
+        (room_url, token, room_name) = await configure_livekit()
 
         room_name = os.getenv("LIVEKIT_ROOM_NAME")
         # Run example function with Livekit transport arguments.
@@ -136,7 +137,7 @@ def run_example_livekit(
             url=room_url,
             token=token,
             room_name=room_name,
-            params=LiveKitParams(audio_out_enabled=True),
+            params=params,
         )
         await run_example(transport, args, True)
 

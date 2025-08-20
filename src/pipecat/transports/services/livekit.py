@@ -6,7 +6,7 @@
 
 import asyncio
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, List, Optional
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
 from loguru import logger
 from pydantic import BaseModel
@@ -14,10 +14,12 @@ from pydantic import BaseModel
 from pipecat.audio.utils import create_default_resampler
 from pipecat.audio.vad.vad_analyzer import VADAnalyzer
 from pipecat.frames.frames import (
+    Frame,
     AudioRawFrame,
     CancelFrame,
     EndFrame,
     OutputAudioRawFrame,
+    OutputImageRawFrame,
     StartFrame,
     TransportMessageFrame,
     TransportMessageUrgentFrame,
@@ -27,7 +29,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessorSet
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
 from pipecat.transports.base_transport import BaseTransport, TransportParams
-from pipecat.utils.asyncio import BaseTaskManager
+from pipecat.utils.asyncio.task_manager import BaseTaskManager
 
 try:
     from livekit import rtc
@@ -84,9 +86,13 @@ class LiveKitTransportClient:
         self._connected = False
         self._disconnect_counter = 0
         self._audio_source: Optional[rtc.AudioSource] = None
+        self._video_source: Optional[rtc.VideoSource] = None
         self._audio_track: Optional[rtc.LocalAudioTrack] = None
+        self._video_track: Optional[rtc.LocalVideoTrack] = None
         self._audio_tracks = {}
+        self._video_tracks = {}
         self._audio_queue = asyncio.Queue()
+        self._video_queue = asyncio.Queue()
         self._other_participant_has_joined = False
         self._task_manager: Optional[BaseTaskManager] = None
 
@@ -155,6 +161,17 @@ class LiveKitTransportClient:
             options.source = rtc.TrackSource.SOURCE_MICROPHONE
             await self.room.local_participant.publish_track(self._audio_track, options)
 
+            # Set up video source and track
+            self._video_source = rtc.VideoSource(
+                self._params.video_out_width, self._params.video_out_height
+            )
+            self._video_track = rtc.LocalVideoTrack.create_video_track(
+                "pipecat-video", self._video_source
+            )
+            options = rtc.TrackPublishOptions()
+            options.source = rtc.TrackSource.SOURCE_CAMERA
+            await self.room.local_participant.publish_track(self._video_track, options)
+
             await self._callbacks.on_connected()
 
             # Check if there are already participants in the room
@@ -201,6 +218,20 @@ class LiveKitTransportClient:
             await self._audio_source.capture_frame(audio_frame)
         except Exception as e:
             logger.error(f"Error publishing audio: {e}")
+
+    async def publish_video(self, video_frame: rtc.VideoFrame):
+        """Publish a video frame to the room.
+
+        Args:
+            video_frame: The LiveKit video frame to publish.
+        """
+        if not self._connected or not self._video_source:
+            return
+
+        try:
+            self._video_source.capture_frame(video_frame)
+        except Exception as e:
+            logger.error(f"Error publishing video: {e}")
 
     def get_participants(self) -> List[str]:
         return [p.sid for p in self.room.remote_participants.values()]
@@ -310,6 +341,25 @@ class LiveKitTransportClient:
                 self._process_audio_stream(audio_stream, participant.sid),
                 f"{self}::_process_audio_stream",
             )
+            await self._callbacks.on_audio_track_subscribed(participant.sid)
+        elif track.kind == rtc.TrackKind.KIND_VIDEO:
+            logger.info(f"Video track subscribed: {track.sid} from participant {participant.sid}")
+            self._video_tracks[participant.sid] = track
+            video_stream = rtc.VideoStream(track)
+            self._task_manager.create_task(
+                self._process_video_stream(video_stream, participant.sid),
+                f"{self}::_process_video_stream",
+            )
+
+    async def _process_video_stream(self, video_stream: rtc.VideoStream, participant_id: str):
+        """Process video, get latest frame"""
+        logger.info(f"Started processing video stream for participant {participant_id}")
+        async for event in video_stream:
+            if isinstance(event, rtc.VideoFrameEvent):
+                self._latest_image = event.frame
+                await asyncio.sleep(1)
+            else:
+                logger.warning(f"Received unexpected event type: {type(event)}")
 
     async def _async_on_track_unsubscribed(
         self,
@@ -411,6 +461,29 @@ class LiveKitInputTransport(BaseInputTransport):
         frame = LiveKitTransportMessageUrgentFrame(message=message, participant_id=sender)
         await self.push_frame(frame)
 
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """ Overwrite process_frame method to process Livekit video frames """
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, OutputImageRawFrame):
+            if frame.format == "RGB":
+                livekit_video = self._convert_image_to_livekit(frame.image, frame.size)
+                await self._client.publish_video(livekit_video) # push video to livekit
+        else:
+            # Other frames...
+            pass
+
+    def _convert_image_to_livekit(self, image_data: bytes, size: Tuple[int, int]) -> rtc.VideoFrame:
+        """Convert OutputImageRawFrame to LiveKit VideoFrame"""
+        livekit_frame = rtc.VideoFrame(
+            width=size[0],
+            height=size[1],
+            type=rtc.VideoBufferType.RGB24,
+            data=image_data
+        )
+
+        return livekit_frame
+
     async def _audio_in_task_handler(self):
         logger.info("Audio input task started")
         while True:
@@ -499,6 +572,15 @@ class LiveKitOutputTransport(BaseOutputTransport):
         livekit_audio = self._convert_pipecat_audio_to_livekit(frame.audio)
         await self._client.publish_audio(livekit_audio)
 
+    async def write_video_frame(self, frame: OutputImageRawFrame):
+        """Write an video frame to the LiveKit room.
+
+        Args:
+            frame: The video frame to write.
+        """
+        livekit_video = self._convert_image_to_livekit(frame.image, frame.size)
+        await self._client.publish_video(livekit_video)
+
     def _convert_pipecat_audio_to_livekit(self, pipecat_audio: bytes) -> rtc.AudioFrame:
         bytes_per_sample = 2  # Assuming 16-bit audio
         total_samples = len(pipecat_audio) // bytes_per_sample
@@ -510,6 +592,17 @@ class LiveKitOutputTransport(BaseOutputTransport):
             num_channels=self._params.audio_out_channels,
             samples_per_channel=samples_per_channel,
         )
+
+    def _convert_image_to_livekit(self, image_data: bytes, size: Tuple[int, int]) -> rtc.VideoFrame:
+        """Convert OutputImageRawFrame to LiveKit VideoFrame"""
+        livekit_frame = rtc.VideoFrame(
+            width=size[0],
+            height=size[1],
+            type=rtc.VideoBufferType.RGB24,
+            data=image_data
+        )
+
+        return livekit_frame
 
 
 class LiveKitTransport(BaseTransport):
